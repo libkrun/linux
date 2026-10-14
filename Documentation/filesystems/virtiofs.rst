@@ -74,3 +74,32 @@ This is especially important if the virtqueue becomes full since it is then
 impossible to add high priority requests.  In order to address this difference,
 the virtio-fs device uses a "hiprio" virtqueue specifically for requests that
 have priority over normal requests.
+
+Synchronous request queues
+--------------------------
+
+The experimental ``VIRTIO_FS_F_SYNC`` feature (bit 1) adds synchronous request
+queues.  A device offering the feature provides a ``le32 num_sync_queues`` field
+at byte offset 44, after ``notify_buf_size`` at byte offset 40.  The device must
+advertise at least one synchronous queue.
+
+In the layout Linux negotiates, queue 0 is the hiprio queue and queues 1
+through ``num_request_queues`` are normal request queues.  Synchronous queue
+``i`` has index ``1 + num_request_queues + i`` and is associated with guest CPU
+``i``.  The driver uses at most ``nr_cpu_ids`` synchronous queues.  FORGET
+requests always use the hiprio queue.  Background requests and blocking lock
+requests (``FUSE_SETLKW``) use the normal request queue mapping.  The remaining
+requests use the current CPU's synchronous queue when it exists and has room,
+falling back to the normal request queue mapping.
+
+The device must complete requests on a synchronous queue and make the used
+buffers visible before the notification operation completes from the driver's
+perspective.  The driver reaps completions inline and always notifies sync
+queues, regardless of event suppression.  The device omits used buffer
+notifications for these queues.
+The queue identifies synchronous requests.  The FUSE request header retains its
+original layout and padding.
+
+Without ``VIRTIO_FS_F_SYNC``, the driver does not read ``num_sync_queues`` or
+initialize synchronous queues, and retains the original queue routing and
+completion handling.
