@@ -1562,27 +1562,41 @@ static __poll_t tsi_poll(struct file *file, struct socket *sock,
 
 	lock_sock(sk);
 	tsk = tsi_sk(sk);
-	poll_wait(file, sk_sleep(sk), wait);
-	if (tsi_sk(sk)->connect_pending)
+	isocket = tsk->isocket;
+	vsocket = tsk->vsocket;
+	sock_poll_wait(file, sock, wait);
+	if (tsk->connect_pending) {
+		/* epoll can subscribe before either data transport is selected. */
+		if (isocket)
+			sock_poll_wait(file, isocket, wait);
+		if (vsocket)
+			sock_poll_wait(file, vsocket, wait);
 		goto out;
-	if (tsi_sk(sk)->connect_error) {
+	}
+	if (tsk->connect_error) {
 		events = EPOLLOUT | EPOLLWRNORM | EPOLLHUP;
 		if (READ_ONCE(sk->sk_err))
 			events |= EPOLLERR;
 		goto out;
 	}
-	tsk = tsi_sk(sock->sk);
-	isocket = tsk->isocket;
-	vsocket = tsk->vsocket;
-
 	pr_debug("%s: s=%p vs=%p is=%p st=%d\n", __func__, sock, vsocket,
 		 isocket, tsk->status);
 
-	if (sock->type == SOCK_DGRAM && tsk->family != AF_UNIX &&
-	    !tsk->dgram_peer_len) {
-		events = isocket->ops->poll(file, isocket, wait) |
-			 vsocket->ops->poll(file, vsocket, wait);
-		goto out;
+	if (sock->type == SOCK_DGRAM && tsk->family != AF_UNIX) {
+		if (!tsk->dgram_peer_len) {
+			events = isocket->ops->poll(file, isocket, wait) |
+				 vsocket->ops->poll(file, vsocket, wait);
+			goto out;
+		}
+
+		/*
+		 * A peer change or disconnect can make the inactive transport
+		 * readable while an existing epoll watch is still installed.
+		 */
+		if (tsk->status == S_INET)
+			sock_poll_wait(file, vsocket, wait);
+		else
+			sock_poll_wait(file, isocket, wait);
 	}
 
 	switch (tsk->status) {

@@ -25,8 +25,8 @@ Control messages
 ----------------
 
 Each control datagram starts with the following 24-byte header. All scalar
-fields are little endian. Requests target host CID 2, VSOCK port 1024. Replies
-originate at host CID 2, port 1024, and target the socket's private control
+fields are little endian. Requests target host CID 2, VSOCK port 621. Replies
+originate at host CID 2, port 621, and target the socket's private control
 port. The operation is carried in the header in both directions.
 
 ======  ====  ========================================

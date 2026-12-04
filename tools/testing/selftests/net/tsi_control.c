@@ -18,7 +18,7 @@
 #include "../kselftest_harness.h"
 #include "tsi_test.h"
 
-#define CONTROL_PORT 1024
+#define CONTROL_PORT 621U
 #define CREATE 1
 #define CONNECT 2
 #define GETNAME 3
