@@ -2011,6 +2011,11 @@ static int tsi_getsockopt(struct socket *sock, int level, int name,
 		case SO_ACCEPTCONN:
 			value = sock->sk->sk_state == TCP_LISTEN;
 			goto copy;
+		case SO_COOKIE:
+			err = sk_getsockopt(sock->sk, level, name,
+					    USER_SOCKPTR(optval),
+					    USER_SOCKPTR(optlen));
+			goto out;
 		case SO_ERROR:
 			if (tsk->connect_pending)
 				goto copy;
