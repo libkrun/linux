@@ -1179,8 +1179,11 @@ static void fuse_write_args_fill(struct fuse_io_args *ia, struct fuse_file *ff,
 
 static unsigned int fuse_write_flags(struct kiocb *iocb)
 {
-	unsigned int flags = iocb->ki_filp->f_flags;
+	unsigned int flags = iocb->ki_filp->f_flags & ~O_APPEND;
 
+	/* Servers use O_APPEND to decide whether to honor the write offset. */
+	if (iocb->ki_flags & IOCB_APPEND)
+		flags |= O_APPEND;
 	if (iocb_is_dsync(iocb))
 		flags |= O_DSYNC;
 	if (iocb->ki_flags & IOCB_SYNC)
