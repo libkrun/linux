@@ -129,13 +129,23 @@ static int tsi_control_recvmsg(struct socket *csocket, int port, void *data,
 	return tsi_control_sendrecv_msg(csocket, port, data, data_len, 1);
 }
 
+static void tsi_release_proxy(struct socket *csocket, u32 svm_port,
+			      u32 svm_peer_port)
+{
+	struct tsi_proxy_release tpr = {
+		.svm_port = svm_port,
+		.svm_peer_port = svm_peer_port,
+	};
+
+	tsi_control_sendmsg(csocket, TSI_PROXY_RELEASE, &tpr, sizeof(tpr));
+}
+
 static int tsi_release(struct socket *sock)
 {
 	struct tsi_sock *tsk;
 	struct socket *isocket;
 	struct socket *vsocket;
 	struct sock *sk;
-	int err;
 
 	pr_debug("%s: socket=%p\n", __func__, sock);
 	if (!sock) {
@@ -162,15 +172,7 @@ static int tsi_release(struct socket *sock)
 	if (!vsocket) {
 		pr_debug("%s: no vsocket\n", __func__);
 	} else {
-		struct tsi_proxy_release tpr;
-
-		tpr.svm_port = tsk->svm_port;
-		tpr.svm_peer_port = tsk->svm_peer_port;
-
-		err = tsi_control_sendmsg(tsk->csocket, TSI_PROXY_RELEASE,
-					  (void *)&tpr,
-					  sizeof(struct tsi_proxy_release));
-
+		tsi_release_proxy(tsk->csocket, tsk->svm_port, tsk->svm_peer_port);
 		sock_release(vsocket);
 	}
 
@@ -552,17 +554,17 @@ static int tsi_accept(struct socket *sock, struct socket *newsock,
 {
 	struct sock *listener = sock->sk;
 	struct sockaddr_vm vm_addr;
-	struct socket *isocket;
 	struct socket *csocket;
 	struct tsi_sock *tsk;
 	struct tsi_sock *newtsk;
 	struct socket *nsock = NULL;
 	struct sock *sk;
+	bool inet;
 	int err;
 
 	lock_sock(listener);
 	tsk = tsi_sk(sock->sk);
-	isocket = tsk->isocket;
+	inet = tsk->status == S_INET;
 
 	pr_debug("%s: socket=%p newsock=%p st=%d\n", __func__, sock, newsock,
 		 tsk->status);
@@ -591,19 +593,14 @@ static int tsi_accept(struct socket *sock, struct socket *newsock,
 	newtsk = tsi_sk(newsock->sk);
 	newtsk->family = tsk->family;
 
-	if (tsk->status == S_INET) {
+	if (inet)
 		err = tsi_accept_inet(tsk, &nsock, arg);
-		if (err < 0) {
-			goto error;
-		}
-		newtsk->status = S_INET;
-		newtsk->isocket = nsock;
-	} else {
+	else
 		err = tsi_accept_vsock(tsk, &nsock, arg);
-		if (err < 0) {
-			goto error;
-		}
+	if (err < 0)
+		goto release;
 
+	if (!inet) {
 		err = nsock->ops->getname(nsock, (struct sockaddr *)&vm_addr,
 					  0);
 		if (err < 0) {
@@ -619,17 +616,26 @@ static int tsi_accept(struct socket *sock, struct socket *newsock,
 			goto error;
 		}
 		newtsk->svm_peer_port = vm_addr.svm_port;
+	}
 
+	err = tsi_create_control_socket(&csocket);
+	if (err) {
+		/* Use the listener's control socket to release the host proxy. */
+		if (!inet)
+			tsi_release_proxy(tsk->csocket, newtsk->svm_port,
+					  newtsk->svm_peer_port);
+		goto error;
+	}
+
+	newtsk->csocket = csocket;
+	if (inet) {
+		newtsk->status = S_INET;
+		newtsk->isocket = nsock;
+	} else {
 		newtsk->status = S_VSOCK;
 		pr_debug("%s: switching to VSOCK\n", __func__);
 		newtsk->vsocket = nsock;
 	}
-
-	err = tsi_create_control_socket(&csocket);
-	if (err)
-		goto error;
-
-	newtsk->csocket = csocket;
 	newsock->state = SS_CONNECTED;
 
 release:
@@ -637,10 +643,8 @@ release:
 	return err;
 
 error:
-	if (nsock)
-		sock_release(nsock);
-	release_sock(listener);
-	return err;
+	sock_release(nsock);
+	goto release;
 }
 
 static int vsock_proxy_getname(struct tsi_sock *tsk, struct sockaddr *addr,
