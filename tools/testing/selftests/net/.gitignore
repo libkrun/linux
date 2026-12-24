@@ -58,3 +58,4 @@ udpgso
 udpgso_bench_rx
 udpgso_bench_tx
 unix_connect
+tsi_stream_concurrent
