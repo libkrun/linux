@@ -1292,32 +1292,36 @@ static int tsi_stream_recvmsg(struct socket *sock, struct msghdr *msg,
 {
 	struct sock *sk = sock->sk;
 	struct tsi_sock *tsk;
-	struct socket *isocket;
-	struct socket *vsocket;
-	int err;
+	struct socket *transport;
 
 	lock_sock(sk);
 	tsk = tsi_sk(sock->sk);
-	isocket = tsk->isocket;
-	vsocket = tsk->vsocket;
 
-	pr_debug("%s: s=%p vs=%p is=%p st=%d\n", __func__, sock, vsocket,
-		 isocket, tsk->status);
+	pr_debug("%s: s=%p vs=%p is=%p st=%d\n", __func__, sock, tsk->vsocket,
+		 tsk->isocket, tsk->status);
 
 	switch (tsk->status) {
-	case S_HYBRID:
-		err = -ENOTCONN;
-		break;
 	case S_INET:
-		err = isocket->ops->recvmsg(isocket, msg, len, flags);
+		transport = tsk->isocket;
 		break;
 	case S_VSOCK:
-		err = vsocket->ops->recvmsg(vsocket, msg, len, flags);
+		transport = tsk->vsocket;
 		break;
+	default:
+		release_sock(sk);
+		return -ENOTCONN;
 	}
 
 	release_sock(sk);
-	return err;
+
+	/*
+	 * Don't hold the TSI socket lock while blocking in recvmsg(), or a
+	 * concurrent sendmsg() on the same socket waits for it forever (e.g.
+	 * git push, which reads the remote's progress in a separate thread).
+	 * The caller keeps the TSI socket alive, so tsi_release() cannot
+	 * release its transport sockets while recvmsg() is waiting.
+	 */
+	return transport->ops->recvmsg(transport, msg, len, flags);
 }
 
 static int tsi_dgram_recvmsg(struct socket *sock, struct msghdr *msg,
